@@ -1,0 +1,8 @@
+playwright
+pandas
+openpyxl
+requests
+pydantic
+python-dotenv
+Pillow
+PyYAML

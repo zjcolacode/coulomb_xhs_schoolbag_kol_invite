@@ -1,0 +1,73 @@
+brand:
+  name: "Coulomb 库仑"
+  product_name: "Coulomb 儿童护脊书包"
+  contact_type: "微信"
+  contact_value: "guenli"
+
+invite:
+  message: "您好，有个日本书包品牌coulomb希望能跟您合作种草笔记，有意向请加微，发brief给您。加好友请备注小红书名字。"
+  auto_submit: false
+
+budget:
+  max_graphic_price: 1000
+  max_video_price: 1000
+  currency: "CNY"
+
+target:
+  child_height_min_cm: 120
+  child_height_max_cm: 140
+  target_invite_count: 20
+  test_candidate_count: 3
+
+checking:
+  recent_notes_to_check: 5
+  min_child_related_notes: 2
+  min_height_confidence: 0.7
+  auto_invite_score: 80
+  manual_review_score_min: 70
+
+keywords:
+  categories:
+    - "母婴"
+    - "亲子"
+    - "小学生"
+    - "开学季"
+    - "儿童书包"
+    - "学习用品"
+    - "儿童成长"
+    - "家庭生活"
+  height:
+    - "120cm"
+    - "125cm"
+    - "130cm"
+    - "135cm"
+    - "140cm"
+  age:
+    - "6岁"
+    - "7岁"
+    - "8岁"
+    - "9岁"
+    - "10岁"
+  grade:
+    - "一年级"
+    - "二年级"
+    - "三年级"
+    - "四年级"
+
+bailian:
+  api_key_env: "BAILIAN_API_KEY"
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  text_model: "qwen-plus"
+  vision_model: "qwen-vl-plus"
+
+paths:
+  invited_csv: "data/invited_bloggers.csv"
+  skipped_csv: "data/skipped_bloggers.csv"
+  review_csv: "data/review_bloggers.csv"
+  candidates_csv: "data/candidates.csv"
+  screenshots_dir: "screenshots"
+  reports_dir: "reports"
+
+browser:
+  cdp_url: "http://127.0.0.1:9222"
+  pgy_home_url: "https://pgy.xiaohongshu.com/solar/pre-trade/home"

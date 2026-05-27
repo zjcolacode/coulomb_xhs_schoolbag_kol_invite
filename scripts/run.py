@@ -1,0 +1,169 @@
+import argparse
+from pathlib import Path
+import yaml
+
+from browser import connect_to_chrome, get_or_open_pgy_page
+from pgy_operator import (
+    assert_logged_in,
+    go_to_find_blogger,
+    apply_filters,
+    collect_blogger_cards,
+    open_blogger_detail,
+    return_to_list_page,
+    collect_recent_notes,
+    extract_detail_metrics,
+    fill_invite_form,
+)
+from analyzer import analyze_blogger
+from scorer import calculate_score, should_invite
+from storage import append_row, now_str, load_existing_names
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_config():
+    with open(ROOT / "config.yaml", "r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["test", "prod"], default="test")
+    parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--submit", action="store_true")
+    parser.add_argument("--no-submit", action="store_true")
+
+    args = parser.parse_args()
+
+    config = load_config()
+    submit = args.submit and not args.no_submit
+
+    invited_csv = str(ROOT / config["paths"]["invited_csv"])
+    skipped_csv = str(ROOT / config["paths"]["skipped_csv"])
+    review_csv = str(ROOT / config["paths"]["review_csv"])
+    candidates_csv = str(ROOT / config["paths"]["candidates_csv"])
+    screenshots_dir = str(ROOT / config["paths"]["screenshots_dir"])
+
+    already_invited = load_existing_names(invited_csv)
+
+    playwright, browser, context, page = connect_to_chrome(config["browser"]["cdp_url"])
+
+    try:
+        page = get_or_open_pgy_page(context, config["browser"]["pgy_home_url"])
+
+        print("当前页面标题：", page.title())
+        print("当前页面URL：", page.url)
+
+        assert_logged_in(page)
+        print("已确认蒲公英登录状态")
+
+        try:
+            go_to_find_blogger(page)
+            print("已点击找博主")
+        except Exception as e:
+            print("点击找博主失败，但继续读取当前页面。原因：", e)
+
+        apply_filters(page, config)
+
+        bloggers = collect_blogger_cards(page, args.limit)
+        print(f"采集候选数量：{len(bloggers)}")
+
+        invited_count = 0
+
+        for blogger in bloggers:
+            blogger_name = blogger["blogger_name"]
+
+            if blogger_name in already_invited:
+                append_row(skipped_csv, {
+                    "blogger_name": blogger_name,
+                    "reason": "历史已邀约",
+                    "time": now_str()
+                })
+                continue
+
+            list_page = page
+            detail_page = open_blogger_detail(list_page, blogger)
+
+            notes = collect_recent_notes(
+                detail_page,
+                limit=config["checking"]["recent_notes_to_check"],
+                screenshot_dir=screenshots_dir,
+                blogger_name=blogger_name
+            )
+
+            # 从详情页文本中提取真实报价、粉丝、阅读、互动、近期笔记标题
+            detail_metrics = extract_detail_metrics(notes["notes_text"])
+            for k, v in detail_metrics.items():
+                if v is not None:
+                    blogger[k] = v
+
+            # 把近期笔记标题拼进分析文本，提高场景判断准确度
+            recent_titles_text = "\n".join(detail_metrics.get("recent_note_titles") or [])
+            analysis_text = (notes["notes_text"] or "") + "\n" + recent_titles_text
+
+            analysis = analyze_blogger(analysis_text, notes["screenshots"], config)
+
+            page = return_to_list_page(detail_page, list_page)
+            score = calculate_score(blogger, analysis)
+            ok, reason, decision = should_invite(blogger, analysis, score, config)
+
+            row = {
+                "blogger_name": blogger_name,
+                "profile_url": blogger.get("profile_url"),
+                "fans_count": blogger.get("fans_count"),
+                "graphic_price": blogger.get("graphic_price"),
+                "video_price": blogger.get("video_price"),
+                "read_median": blogger.get("read_median"),
+                "interaction_median": blogger.get("interaction_median"),
+                "recent_note_titles": " | ".join(blogger.get("recent_note_titles") or []),
+                "suggested_cooperation_type": blogger.get("suggested_cooperation_type"),
+                "suggested_cooperation_price": blogger.get("suggested_cooperation_price"),
+                "has_child": analysis.get("has_child"),
+                "estimated_height_range": analysis.get("estimated_height_range"),
+                "height_match": analysis.get("height_match"),
+                "height_confidence": analysis.get("height_confidence"),
+                "score": score.get("total_score"),
+                "decision": decision,
+                "decision_reason": reason,
+                "screenshot": ",".join(notes["screenshots"]),
+                "time": now_str()
+            }
+
+            append_row(candidates_csv, row)
+
+            if ok:
+                if submit:
+                    invite_status = fill_invite_form(page, blogger, config, submit=True)
+                else:
+                    invite_status = "auto_invite_candidate_only"
+                row["invite_status"] = invite_status
+                append_row(invited_csv, row)
+                invited_count += 1
+                print(f"可自动邀约候选：{blogger_name}，状态：{invite_status}")
+            else:
+                row["skip_reason"] = reason
+
+                if decision == "review":
+                    append_row(review_csv, row)
+                    print(f"进入人工复核：{blogger_name}，原因：{reason}")
+                else:
+                    append_row(skipped_csv, row)
+                    print(f"跳过：{blogger_name}，原因：{reason}")
+
+        print("")
+        print("任务完成")
+        print("模式：", args.mode)
+        print("目标数量：", args.limit)
+        print("是否提交：", submit)
+        print("成功填写/邀约数量：", invited_count)
+        print("候选记录：", candidates_csv)
+        print("邀约记录：", invited_csv)
+        print("跳过记录：", skipped_csv)
+
+    finally:
+        playwright.stop()
+
+
+if __name__ == "__main__":
+    main()
