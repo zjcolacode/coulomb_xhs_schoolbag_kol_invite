@@ -38,6 +38,26 @@ def main():
     print(f"人工复核数量：{len(review)}")
     print(f"跳过数量：{len(skipped)}")
 
+    # 邀约状态统计
+    if "invite_status" in invited.columns:
+        submitted = invited[invited["invite_status"].isin(["submitted", "submitted_unconfirmed"])]
+        failed = invited[invited["invite_status"] == "failed"]
+        duplicate = invited[invited["invite_status"] == "duplicate"]
+        blocked = invited[invited["invite_status"] == "blocked"]
+        pending = invited[invited["invite_status"] == "auto_invite_candidate_only"]
+
+        print(f"\n--- 邀约执行状态 ---")
+        print(f"已提交邀约：{len(submitted)}")
+        print(f"邀约失败：{len(failed)}")
+        print(f"重复邀约：{len(duplicate)}")
+        print(f"安全终止：{len(blocked)}")
+        print(f"待邀约：{len(pending)}")
+
+        if len(failed) > 0 and "error" in failed.columns:
+            print(f"\n--- 失败原因 ---")
+            for _, row in failed.iterrows():
+                print(f"  - {row.get('blogger_name', '未知')}: {row.get('error', '无')}")
+
     cols = [
         "blogger_name",
         "fans_count",
@@ -51,6 +71,7 @@ def main():
         "decision",
         "decision_reason",
         "invite_status",
+        "invite_time",
         "screenshot",
     ]
 

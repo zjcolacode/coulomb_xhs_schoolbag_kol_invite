@@ -85,6 +85,16 @@ def main():
             list_page = page
             detail_page = open_blogger_detail(list_page, blogger)
 
+            # 判定详情页是否真的打开成功（URL 必须包含 blogger-detail）
+            is_real_detail = False
+            try:
+                if detail_page and detail_page.url and "blogger-detail" in detail_page.url:
+                    is_real_detail = True
+                    blogger["profile_url"] = detail_page.url
+                    print(f"已回写详情页 URL：{detail_page.url[:80]}...")
+            except Exception:
+                pass
+
             notes = collect_recent_notes(
                 detail_page,
                 limit=config["checking"]["recent_notes_to_check"],
@@ -92,11 +102,15 @@ def main():
                 blogger_name=blogger_name
             )
 
-            # 从详情页文本中提取真实报价、粉丝、阅读、互动、近期笔记标题
-            detail_metrics = extract_detail_metrics(notes["notes_text"])
-            for k, v in detail_metrics.items():
-                if v is not None:
-                    blogger[k] = v
+            # 只有真正进入详情页时，才用详情页文本覆盖列表页已采集的数据
+            detail_metrics = {}
+            if is_real_detail:
+                detail_metrics = extract_detail_metrics(notes["notes_text"])
+                for k, v in detail_metrics.items():
+                    if v is not None:
+                        blogger[k] = v
+            else:
+                print(f"未进入真实详情页，沿用列表页已采集数据（fans={blogger.get('fans_count')}, price={blogger.get('graphic_price')}）")
 
             # 把近期笔记标题拼进分析文本，提高场景判断准确度
             recent_titles_text = "\n".join(detail_metrics.get("recent_note_titles") or [])

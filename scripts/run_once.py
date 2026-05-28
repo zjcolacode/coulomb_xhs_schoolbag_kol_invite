@@ -50,21 +50,55 @@ def clean_outputs():
     print("已清理旧 CSV、详情文本和截图")
 
 
+def run_invite_mode(args):
+    """邀约模式：读取筛选结果，执行批量邀约"""
+    print("\n==============================")
+    print("Coulomb 蒲公英自动邀约模式")
+    print("==============================")
+
+    cmd = [
+        "python3",
+        "scripts/invite.py",
+    ]
+
+    if args.max_invite:
+        cmd.extend(["--max", str(args.max_invite)])
+
+    if args.dry_run:
+        cmd.append("--dry-run")
+
+    run_cmd(cmd)
+
+    run_cmd([
+        "python3",
+        "scripts/summarize_results.py",
+    ])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument("--clean", action="store_true", default=True)
     parser.add_argument("--no-clean", action="store_true")
     parser.add_argument("--submit", action="store_true")
+    parser.add_argument("--invite", action="store_true", help="邀约模式：对筛选结果发起邀约")
+    parser.add_argument("--max-invite", type=int, default=None, help="本次最大邀约数量")
+    parser.add_argument("--dry-run", action="store_true", help="干跑模式，不实际提交邀约")
     args = parser.parse_args()
-
-    print("==============================")
-    print("Coulomb 蒲公英自动筛选一键任务")
-    print("==============================")
 
     if not ensure_chrome_ready():
         print("Chrome 9222 无法启动，请手动检查 google-chrome 是否可用")
         sys.exit(1)
+
+    # 邀约模式
+    if args.invite:
+        run_invite_mode(args)
+        return
+
+    # 筛选模式（原有逻辑）
+    print("==============================")
+    print("Coulomb 蒲公英自动筛选一键任务")
+    print("==============================")
 
     if args.no_clean:
         print("保留旧数据，不清理")

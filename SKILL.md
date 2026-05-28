@@ -36,6 +36,7 @@ description: 自动筛选小红书蒲公英中适合 Coulomb 儿童护脊书包�
 7. 判断是否适合推广 Coulomb 儿童护脊书包。
 8. 筛选出可自动邀约博主。
 9. 生成 CSV 和汇总结果。
+10. 用户确认后，自动批量发起邀约（填写话术并提交）。
 
 ---
 
@@ -83,6 +84,20 @@ cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
 python3 scripts/run_once.py --limit 10
 ```
 
+当用户确认筛选结果并要求发起邀约时，执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+python3 scripts/run_once.py --invite
+```
+
+当用户要求先试跑邀约（不实际提交）时，执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+python3 scripts/run_once.py --invite --dry-run
+```
+
 该命令会自动完成：
 
 1. 检查 Chrome 9222 是否在线。
@@ -115,6 +130,27 @@ python3 scripts/run_once.py --limit 20
 ```bash
 cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
 python3 scripts/run_once.py --limit 10 --no-clean
+```
+
+如果用户确认筛选结果并要求发起邀约，则执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+python3 scripts/run_once.py --invite
+```
+
+如果用户要求限制本次邀约数量，例如只邀约 5 个，则执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+python3 scripts/run_once.py --invite --max-invite 5
+```
+
+如果用户要求先试跑不实际提交，则执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+python3 scripts/run_once.py --invite --dry-run
 ```
 
 ---
@@ -150,15 +186,20 @@ python3 scripts/run_once.py --limit 10 --no-clean
    - 人工复核候选
    - 跳过记录
    - 汇总报告
+10. 用户确认后自动邀约：
+    - 逐个进入博主详情页
+    - 点击「发起邀约」
+    - 填写邀约话术
+    - 点击提交
+    - 记录邀约结果
+    - 可配置批次上限和间隔时间
 
 当前 V1 版本不做：
 
-1. 不进入邀约表单。
-2. 不点击发起邀约。
-3. 不填写邀约话术。
-4. 不提交邀约。
-5. 不涉及付款、充值、保证金或授权扣费。
-6. 不做任何可能产生费用的操作。
+1. 不在未经用户确认的情况下自动提交邀约。
+2. 不涉及付款、充值、保证金或授权扣费。
+3. 不做任何可能产生费用的操作。
+4. 不选择合作类型或填写报价金额（仅填写话术）。
 
 ---
 
@@ -272,7 +313,7 @@ python3 scripts/run_once.py --limit 10
 
 用户说：
 
-“帮我筛选小红书蒲公英可邀约博主。”
+"帮我筛选小红书蒲公英可邀约博主。"
 
 应执行：
 
@@ -283,7 +324,7 @@ python3 scripts/run_once.py --limit 10
 
 用户说：
 
-“筛选 20 个博主。”
+"筛选 20 个博主。"
 
 应执行：
 
@@ -294,13 +335,46 @@ python3 scripts/run_once.py --limit 20
 
 用户说：
 
-“不要清空旧数据，继续追加。”
+"不要清空旧数据，继续追加。"
 
 应执行：
 
 ```bash
 cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
 python3 scripts/run_once.py --limit 10 --no-clean
+```
+
+用户说：
+
+"对筛选结果发起邀约。"
+
+应执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+python3 scripts/run_once.py --invite
+```
+
+用户说：
+
+"先试跑一下邀约，不要真的提交。"
+
+应执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+python3 scripts/run_once.py --invite --dry-run
+```
+
+用户说：
+
+"只邀约 3 个博主。"
+
+应执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+python3 scripts/run_once.py --invite --max-invite 3
 ```
 
 ---

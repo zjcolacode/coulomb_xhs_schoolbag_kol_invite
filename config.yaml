@@ -5,8 +5,38 @@ brand:
   contact_value: "guenli"
 
 invite:
+  # 留作备份：舊流程/简单聊天窗场景下仍可使用
   message: "您好，有个日本书包品牌coulomb希望能跟您合作种草笔记，有意向请加微，发brief给您。加好友请备注小红书名字。"
   auto_submit: false
+
+  # === 蒲公英合作诉求 Modal（点「发起邀约」后弹出的开头弹窗）===
+  # 合作诉求：笔记合作 / 直播合作
+  cooperation_intent: "笔记合作"
+  # 合作模式：定制合作 / 种收联动
+  cooperation_mode: "定制合作"
+  # 建联方式：线上邀约（一般默认）
+  connection_way: "线上邀约"
+
+  # === 蒲公英商单表单必填字段（/solar/pre-trade/invite-form）===
+  # 合作类型: graphic（图文笔记一口价） / video（视频笔记一口价）
+  cooperation_type: "graphic"
+  # 产品名称：限制 20 字符以内，未填时默认取 brand.product_name
+  product_name: "库仑护脊书包"
+
+  # 合作内容介绍（长文，产品介绍 + 笔记要求）
+  content_description: |
+    【品牌】Coulomb 库仑，日本儿童护脊书包品牌。
+    【产品】适用身高 120-140cm 的小学生，人体工学护脊背板、超轻设计、减负护脊，完美适配 6-12 岁儿童。
+    【合作形式】希望联动老师实拍孩子使用场景（上下学、整理书包、体验护脊设计等）。
+    【笔记要求】1. 出镜同框产品 ≥3 张；2. 突出护脊/轻量/高颜值三大卖点；3. 含温馨亲子场景。
+    【其他】接受不同风格创作，联系微信：guenli（备注小红书昵称）。
+
+  # 期望发布时间（相对今天的偏移天数）
+  publish_start_offset_days: 7
+  publish_end_offset_days: 21
+
+  # 联系方式（表单上如需填入手动联系信息时使用，默认取 brand.contact_*）
+  contact_override: ""
 
 budget:
   max_graphic_price: 1000
@@ -67,6 +97,12 @@ paths:
   candidates_csv: "data/candidates.csv"
   screenshots_dir: "screenshots"
   reports_dir: "reports"
+
+invite_control:
+  max_per_batch: 10          # 单次批量邀约上限
+  interval_seconds: 30       # 每次邀约之间的间隔秒数
+  retry_on_fail: false       # 失败时是否重试
+  dry_run: false             # 干跑模式（不实际提交）
 
 browser:
   cdp_url: "http://127.0.0.1:9222"
