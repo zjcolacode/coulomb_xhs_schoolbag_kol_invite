@@ -53,8 +53,10 @@ checking:
   recent_notes_to_check: 5
   min_child_related_notes: 2
   min_height_confidence: 0.7
-  auto_invite_score: 80
-  manual_review_score_min: 70
+  # 评分满分上限 = LLM 三项(22+28+20=70) + data(10) + price(10) = 90
+  # 阈值调为 65，避免 LLM 任一维度略保守就被误拒
+  auto_invite_score: 65
+  manual_review_score_min: 50
 
 keywords:
   categories:
@@ -85,10 +87,22 @@ keywords:
     - "四年级"
 
 bailian:
+  # API Key 读取优先级：环境变量 BAILIAN_API_KEY > config.local.yaml > 本字段
+  # 安全建议：请不要在本文件填真实 Key（会被 git 提交），
+  # 请复制 config.local.example.yaml 为 config.local.yaml 后填入，该文件已加入 .gitignore。
+  api_key: ""
   api_key_env: "BAILIAN_API_KEY"
-  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  text_model: "qwen-plus"
-  vision_model: "qwen-vl-plus"
+  base_url: "https://coding.dashscope.aliyuncs.com/v1"
+  # qwen3.6-plus 同时支持文本生成、深度思考、视觉理解，一次调用完成多模态判断
+  model: "qwen3.6-plus"
+  timeout_seconds: 180
+  max_text_chars: 4000
+  # P0 优化：截图压缩 + JSON Mode + 结果缓存
+  image_max_size: 1024       # 最长边像素，超过即等比缩放
+  image_quality: 85          # JPEG 质量 1-100
+  enable_json_mode: true     # 用 OpenAI JSON Mode 强约束输出
+  enable_cache: true         # 同博主同输入复跑直接命中缓存
+  cache_dir: "data/llm_cache"
 
 paths:
   invited_csv: "data/invited_bloggers.csv"

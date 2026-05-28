@@ -1,4 +1,6 @@
 import argparse
+import os
+import sys
 from pathlib import Path
 import yaml
 
@@ -22,9 +24,37 @@ from storage import append_row, now_str, load_existing_names
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _deep_merge(base: dict, override: dict) -> dict:
+    """递归合并 override 到 base，同名键以 override 为准。"""
+    result = dict(base) if base else {}
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(result.get(k), dict):
+            result[k] = _deep_merge(result[k], v)
+        else:
+            result[k] = v
+    return result
+
+
 def load_config():
+    """加载 config.yaml，如果 config.local.yaml 存在则深度 merge 覆盖。
+
+    优先级：config.local.yaml > config.yaml（适合存放仅本地生效的敏感信息、API Key 等）。
+    """
     with open(ROOT / "config.yaml", "r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        cfg = yaml.safe_load(f) or {}
+    local_path = ROOT / "config.local.yaml"
+    if local_path.exists():
+        with open(local_path, "r", encoding="utf-8") as f:
+            local = yaml.safe_load(f) or {}
+        cfg = _deep_merge(cfg, local)
+    return cfg
+
+
+def resolve_api_key(config: dict) -> str:
+    """读取百炼 API Key，优先级：环境变量 > config.bailian.api_key。"""
+    bailian_cfg = (config or {}).get("bailian", {}) or {}
+    env_name = bailian_cfg.get("api_key_env", "BAILIAN_API_KEY")
+    return os.environ.get(env_name) or (bailian_cfg.get("api_key") or "").strip()
 
 
 def main():
@@ -38,6 +68,19 @@ def main():
 
     config = load_config()
     submit = args.submit and not args.no_submit
+
+    # Fail-fast：LLM 服务必须可用才启动浏览器流程，避免跑完数十秒中间才报 API Key 未设置
+    api_key = resolve_api_key(config)
+    if not api_key:
+        env_name = (config.get("bailian", {}) or {}).get("api_key_env", "BAILIAN_API_KEY")
+        print("❌ 未找到百炼 API Key，LLM 无法调用。")
+        print("   请二选一配置：")
+        print("   【推荐】在 config.local.yaml 填入 bailian.api_key（已 gitignore）")
+        print(f"   【或者】export {env_name}=<你的百炼 API Key>")
+        sys.exit(2)
+    # 将 Key 注入环境变量（保留现有依赖 env 的调用路径不变）
+    env_name = (config.get("bailian", {}) or {}).get("api_key_env", "BAILIAN_API_KEY")
+    os.environ[env_name] = api_key
 
     invited_csv = str(ROOT / config["paths"]["invited_csv"])
     skipped_csv = str(ROOT / config["paths"]["skipped_csv"])
@@ -113,10 +156,17 @@ def main():
                 print(f"未进入真实详情页，沿用列表页已采集数据（fans={blogger.get('fans_count')}, price={blogger.get('graphic_price')}）")
 
             # 把近期笔记标题拼进分析文本，提高场景判断准确度
-            recent_titles_text = "\n".join(detail_metrics.get("recent_note_titles") or [])
+            recent_titles_list = detail_metrics.get("recent_note_titles") or []
+            recent_titles_text = "\n".join(recent_titles_list)
             analysis_text = (notes["notes_text"] or "") + "\n" + recent_titles_text
 
-            analysis = analyze_blogger(analysis_text, notes["screenshots"], config)
+            analysis = analyze_blogger(
+                analysis_text,
+                notes["screenshots"],
+                config,
+                blogger_name=blogger_name,
+                recent_titles=recent_titles_list,
+            )
 
             page = return_to_list_page(detail_page, list_page)
             score = calculate_score(blogger, analysis)

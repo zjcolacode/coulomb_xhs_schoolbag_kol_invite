@@ -70,8 +70,47 @@ description: 自动筛选小红书蒲公英中适合 Coulomb 儿童护脊书包�
 - Playwright：负责稳定操作小红书蒲公英后台。
 - Google Chrome 9222 CDP：作为可接管浏览器。
 - Python 脚本：负责筛选、详情页提取、评分、CSV 记录。
+- 阿里云百炼 Coding Plan（qwen3.6-plus）：作为多模态 LLM 大脑，负责综合页面文本+笔记标题+主截图，判断是否有孩子、孩子身高区间、内容相关性等关键决策点。
 - CSV 文件：负责保存候选、邀约、复核、跳过记录。
 - 截图和详情文本：用于复核和后续调试。
+
+---
+
+## 环境依赖
+
+本 Skill 采用「一键启动 + 自动准备」设计，用户只需事先在配置文件中填入一个百炼 API Key，其它环节都由 `run_once.py` 的 preflight 自动完成。
+
+### 人工只需预先准备 1 件事：填入 API Key
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+cp config.local.example.yaml config.local.yaml
+# 然后编辑 config.local.yaml，把 bailian.api_key 填为你的百炼 Coding Plan API Key
+```
+
+如果已经存在环境变量 `BAILIAN_API_KEY`，可以跳过上面这步 —— 读取优先级为：
+
+```
+环境变量 BAILIAN_API_KEY  >  config.local.yaml 的 bailian.api_key  >  config.yaml
+```
+
+### 后续环节全部自动（preflight）
+
+用户在 OpenClaw 中说「筛选 N 个博主」后，`run_once.py` 会首先运行 preflight 自检：
+
+1. **检查 Python 依赖**（openai / Pillow / pyyaml / playwright / pandas / requests），缺失则自动跑 `pip install -r requirements.txt`。
+2. **读取百炼 API Key**，未配置则立即 fail-fast 并提示填写方式。
+3. **检查 Chrome 9222**，未启动则自动拉起（`~/.config/openclaw-chrome-profile`）并打开蒲公英首页。
+
+仅「首次扫码登录蒲公英」需要用户人工介入（未登录时在自动弹出的 Chrome 中扫码，之后长期复用。详见下文「登录规则」小节）。
+
+### 如果不依赖 preflight、想手动准备
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+pip3 install -r requirements.txt          # 依赖
+cp config.local.example.yaml config.local.yaml && vi config.local.yaml   # API Key
+```
 
 ---
 
@@ -130,6 +169,13 @@ python3 scripts/run_once.py --limit 20
 ```bash
 cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
 python3 scripts/run_once.py --limit 10 --no-clean
+```
+
+如果用户要求强制重新跑、清掉 LLM 结果缓存（例如 Prompt 调优、模型升级、想看真实 LLM 调用耗时），则执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+python3 scripts/run_once.py --limit 10 --clear-cache
 ```
 
 如果用户确认筛选结果并要求发起邀约，则执行：
@@ -251,14 +297,14 @@ python3 scripts/summarize_results.py
 自动邀约候选条件：
 
 1. 图文报价 ≤ 1000 元，或视频报价 ≤ 1000 元。
-2. 系统评分 ≥ 80 分。
+2. 系统评分 ≥ 65 分。
 3. 判断为母婴、亲子、小学生、儿童成长、开学季、学习用品等相关内容。
 4. 判断孩子身高可能处于 120~140cm。
 5. 近期笔记中存在儿童、上学、小学生、学习用品、儿童用品、亲子生活等相关内容。
 
 人工复核候选条件：
 
-1. 评分在 70~79 分之间。
+1. 评分在 50~64 分之间。
 2. 有亲子/母婴/儿童相关信号。
 3. 孩子身高可能匹配，但证据不够强。
 4. 报价符合或接近预算。
@@ -342,6 +388,17 @@ python3 scripts/run_once.py --limit 20
 ```bash
 cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
 python3 scripts/run_once.py --limit 10 --no-clean
+```
+
+用户说：
+
+"强制重新跑" / "清掉 LLM 缓存重新筛一遍" / "我改了 Prompt 想看真实效果"
+
+应执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
+python3 scripts/run_once.py --limit 10 --clear-cache
 ```
 
 用户说：

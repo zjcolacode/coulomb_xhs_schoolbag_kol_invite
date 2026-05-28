@@ -6,3 +6,4 @@ pydantic
 python-dotenv
 Pillow
 PyYAML
+openai>=1.30.0

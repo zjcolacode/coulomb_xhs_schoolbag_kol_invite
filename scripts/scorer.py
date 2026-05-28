@@ -51,11 +51,19 @@ def should_invite(blogger: dict, analysis: dict, score: dict, config: dict):
     返回：
     - True/False：是否进入自动邀约
     - reason：原因
-    - decision：invite / review / skip
+    - decision： invite / review / skip
+
+    决策层级：
+    1. LLM 失败 → review。1. 明确没孩子 → skip（唯一硬墙，避免浪费人工复核资源）。2. 报价超预算 → skip；未读到报价 → review。3. 身高不匹配/置信度不足 → 不再硬拒，下沉到评分环节交由总分决定。4. 总分 ≥ auto_invite_score → invite；≥ manual_review_score_min → review；否则 skip。
     """
+    # LLM 分析失败兑底：转人工复核
+    if analysis.get("_llm_failed"):
+        err = analysis.get("error", "未知错误")
+        return False, f"LLM 分析失败，转人工复核：{err}", "review"
+
     min_conf = config["checking"]["min_height_confidence"]
     auto_score = config["checking"]["auto_invite_score"]
-    review_score = config["checking"].get("manual_review_score_min", 70)
+    review_score = config["checking"].get("manual_review_score_min", 50)
 
     total_score = score.get("total_score", 0)
 
@@ -73,19 +81,29 @@ def should_invite(blogger: dict, analysis: dict, score: dict, config: dict):
         else:
             return False, "未能读取合作报价", "review"
 
+    # 唯一硬墙：明确没孩子这类博主进 review 也没意义，直接 skip
     if not analysis.get("has_child", False):
         return False, "未确认出现孩子/亲子内容", "skip"
 
-    if not analysis.get("height_match", False):
-        return False, "未确认孩子身高匹配120~140cm", "skip"
+    # 身高不匹配 或 置信度不足：不再硬拒，下沉到总分决策
+    height_uncertain = (
+        not analysis.get("height_match", False)
+        or analysis.get("height_confidence", 0) < min_conf
+    )
 
-    if analysis.get("height_confidence", 0) < min_conf:
-        return False, "身高判断置信度不足", "skip"
-
-    if total_score >= auto_score:
-        return True, f"符合自动邀约条件，建议合作类型：{cooperation_type}，报价：{cooperation_price}", "invite"
+    if total_score >= auto_score and not height_uncertain:
+        return (
+            True,
+            f"符合自动邀约条件，建议合作类型：{cooperation_type}，报价：{cooperation_price}",
+            "invite",
+        )
 
     if total_score >= review_score:
-        return False, f"进入人工复核候选池，建议合作类型：{cooperation_type}，报价：{cooperation_price}", "review"
+        suffix = "（身高判断不确定，需人工复核）" if height_uncertain else ""
+        return (
+            False,
+            f"进入人工复核候选池{suffix}，建议合作类型：{cooperation_type}，报价：{cooperation_price}",
+            "review",
+        )
 
-    return False, "总评分不足", "skip"
+    return False, f"总评分不足（{total_score}/{auto_score}）", "skip"

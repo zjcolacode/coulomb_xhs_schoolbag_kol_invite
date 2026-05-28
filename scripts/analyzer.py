@@ -1,66 +1,74 @@
-import re
+"""
+博主分析模块。
+调用 LLM（qwen3.6-plus）做一次综合多模态判断。
+失败时返回完整结构 + _llm_failed 标记，由 scorer.should_invite 接管走人工复核。
+"""
+
+from pathlib import Path
+
+from llm_client import analyze_blogger_with_llm
 
 
-def rule_based_text_analysis(text: str) -> dict:
-    text = text or ""
-
-    child_keywords = [
-        "孩子", "娃", "宝宝", "萌娃", "小学生", "学生", "上学", "开学",
-        "一年级", "二年级", "三年级", "四年级", "母婴", "亲子", "儿童"
-    ]
-
-    schoolbag_keywords = [
-        "书包", "护脊", "减负", "学习用品", "文具",
-        "校园", "上学", "开学", "小学生", "学生用品",
-        "儿童出行", "儿童夏日出行", "儿童好物", "儿童用品",
-        "遛娃", "带娃", "儿童手机", "儿童桌游", "亲子出行"
-    ]
-
-    exact_height_keywords = [
-        "120cm", "125cm", "130cm", "135cm", "140cm",
-        "120厘米", "125厘米", "130厘米", "135厘米", "140厘米"
-    ]
-
-    age_grade_keywords = [
-        "6-12岁", "6到12岁", "7岁", "8岁", "9岁", "10岁",
-        "一年级", "二年级", "三年级", "四年级", "小学生"
-    ]
-
-    has_child = any(k in text for k in child_keywords)
-    scene_match = any(k in text for k in schoolbag_keywords)
-    exact_height_match = any(k in text for k in exact_height_keywords)
-    age_grade_match = any(k in text for k in age_grade_keywords)
-
-    if exact_height_match:
-        height_match = True
-        height_confidence = 0.85
-        estimated_height_range = "120~140cm"
-        height_score = 28
-        evidence = "文本中出现明确身高关键词"
-    elif age_grade_match:
-        height_match = True
-        height_confidence = 0.72
-        estimated_height_range = "可能处于120~140cm，需结合近期笔记图片复核"
-        height_score = 22
-        evidence = "文本中出现6-12岁/小学生/年级等间接证据"
-    else:
-        height_match = False
-        height_confidence = 0.4
-        estimated_height_range = "未知"
-        height_score = 8
-        evidence = "未发现明确身高、年龄或年级证据"
-
+def _failed_result(error: str) -> dict:
+    """失败返回与成功同构的 dict，避免下游 CSV 出现 None 串。"""
     return {
-        "has_child": has_child,
-        "height_match": height_match,
-        "height_confidence": height_confidence,
-        "estimated_height_range": estimated_height_range,
-        "content_match_score": 22 if has_child else 5,
-        "height_match_score": height_score,
-        "schoolbag_scene_score": 20 if scene_match else 10,
-        "evidence": evidence
+        "_llm_failed": True,
+        "error": error[:200] if error else "未知错误",
+        "has_child": False,
+        "height_match": False,
+        "height_confidence": 0.0,
+        "estimated_height_range": "未知",
+        "content_match_score": 0,
+        "height_match_score": 0,
+        "schoolbag_scene_score": 0,
+        "evidence": "",
     }
 
 
-def analyze_blogger(notes_text: str, screenshots: list[str], config: dict) -> dict:
-    return rule_based_text_analysis(notes_text)
+def _pick_main_screenshot(screenshots: list, blogger_name: str) -> str:
+    """优先选主页截图 {name}_page.png，其次选 _page 后缀，都没有才退到第一张。"""
+    if not screenshots:
+        return ""
+    page_marker = "_page.png"
+    # 1. 名字完全匹配
+    for s in screenshots:
+        if s and Path(s).name == f"{blogger_name}_page.png":
+            return s
+    # 2. 后缀匹配
+    for s in screenshots:
+        if s and s.endswith(page_marker):
+            return s
+    # 3. 退到第一张
+    return screenshots[0] or ""
+
+
+def analyze_blogger(
+    notes_text: str,
+    screenshots: list,
+    config: dict,
+    blogger_name: str = "",
+    recent_titles: list = None,
+) -> dict:
+    """
+    入口签名兼容旧版（notes_text, screenshots, config 必传），
+    新增可选参数 blogger_name / recent_titles 用于 LLM 上下文增强。
+
+    成功：返回 analysis dict（与 LLM 输出同构）
+    失败：返回完整 dict + _llm_failed=True
+    """
+    screenshot_path = _pick_main_screenshot(screenshots or [], blogger_name or "")
+
+    if not screenshot_path:
+        return _failed_result("缺少博主详情页截图，无法做视觉判断")
+
+    try:
+        return analyze_blogger_with_llm(
+            notes_text=notes_text or "",
+            screenshot_path=screenshot_path,
+            blogger_name=blogger_name or "未知博主",
+            recent_titles=recent_titles or [],
+            config=config,
+        )
+    except Exception as e:
+        print(f"  [LLM] 分析失败：{e}")
+        return _failed_result(str(e))
