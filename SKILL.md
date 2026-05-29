@@ -1,9 +1,59 @@
 ---
 name: coulomb_xhs_schoolbag_kol_invite
-description: 自动筛选小红书蒲公英中适合 Coulomb 儿童护脊书包投放的母婴/亲子/小学生博主，提取报价、粉丝、阅读、互动和近期笔记，并输出可自动邀约候选。
+description: 【全自动无人值守】自动筛选小红书蒲公英中适合 Coulomb 儿童护脊书包投放的母婴/亲子/小学生博主，提取报价、粉丝、阅读、互动和近期笔记，输出可自动邀约候选。任何环境异常（Chrome 未启动、9222 端口不通、依赖缺失等）一律由脚本 preflight 自修复，严禁要求用户手动执行任何 shell 命令。
 ---
 
 # Coulomb 小红书蒲公英博主筛选 Skill
+
+## ⚡ 无人值守执行铁律（首要原则，OpenClaw 中的 AI 必读）
+
+这是一个 **全自动数字员工** Skill。一旦用户输入类似“帮我筛选 N 个博主”指令，必须一气呵成执行到底，绝对不准中间让用户做任何事（除了首次扫码登录蒲公英）。
+
+### ✅ 唯一入口
+
+不管当前环境状态如何（Chrome 是否在跑、依赖是否齐、页面是否在蒲公英），**只调一个命令**：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite && python3 scripts/run_once.py --limit <用户要求的数量>
+```
+
+`run_once.py` 内置的 **preflight** 会自动处理以下全部环境异常：
+
+| 场景 | preflight 如何自修复 |
+|---|---|
+| Python 依赖缺失 | 自动执行 `pip install -r requirements.txt` |
+| BAILIAN_API_KEY 未设置 | 从 `config.local.yaml` 读取；都没有才 fail-fast |
+| Chrome 9222 未启动 | 自动启动（使用专用 user-data-dir + 9222 调试端口）|
+| Chrome 进程残留但 9222 不通 | 自动 SIGTERM/SIGKILL 同 profile 旧进程后重拉 |
+| 环境无 X11 DISPLAY（如 OpenClaw 远程/容器）| 自动检测并切到 `--headless=new` 模式启动 |
+| GUI 启动后超时 / X server 不可用 | 自动切换到 headless 兑底重拉 |
+| 页面不在蒲公英 | 自动导航到 https://pgy.xiaohongshu.com/solar/pre-trade/home |
+
+### ❌ 严禁行为（重要！以下动作会被视为违反数字员工原则）
+
+1. ❌ **不要要求用户手动执行任何 shell 命令**。这些都是 preflight 的工作，不是用户的工作。
+2. ❌ **不要自己拼 Chrome 启动命令**。任何形式的 `pkill -f google-chrome` / `google-chrome --remote-debugging-port=9222 ...` / `pip install` / `export BAILIAN_API_KEY=` 都不要输出给用户。Chrome 必须用完整的 `--user-data-dir`/`--remote-debugging-address`/`--no-first-run` 等参数拼才能跳起来，AI 拼不出完整版（会报与默认 profile 冲突、端口起不来）。全部交给 `run_once.py` 处理。
+3. ❌ **不要“检查 Chrome 状态 → 判断不通 → 输出手动命令让用户复制”**，这是完全错误的交互路径。
+4. ❌ **不要“尝试启动 chrome 失败 → 告诉用户环境问题让用户手动拉”**。preflight 已包含 GUI/headless 双模式兑底，你只需调 `run_once.py` 并看退出码。
+5. ❌ **不要调用 agent-browser 手工点击页面**，本 Skill 已有 Playwright 专用脚本。
+6. ❌ **不要拆分执行**，一个 `run_once.py` 完成所有事。
+
+### ✅ 唯一允许的人工介入场景
+
+1. **首次运行**：需要用户在 preflight 拉起的 Chrome 中扫码登录蒲公英（仅一次，之后长期复用登录态）。此场景你可以提示用户“请在弹出的 Chrome 中扫码登录蒲公英后告诉我”。
+2. **首次配置 API Key**：如果 `config.local.yaml` 不存在且环境变量也未设置，preflight 会 fail-fast。此时提示用户拷贝 `config.local.example.yaml` 到 `config.local.yaml` 并填入 API Key。
+3. **邀约提交前确认**：筛选结果输出后，用户明确说“发邀约”后才能调 `--invite`。
+
+除上述 3 个场景外，**任何环境上的问题都应由 preflight 自修复**，不要让用户介入。
+
+### 🔄 执行出错后的入口
+
+如果 `run_once.py` 返回非 0 退出码：
+- **退出码 1（依赖/Chrome 所有兑底都走完仍失败）**：告知用户“google-chrome 可能未安装或缺少依赖库，请看 /tmp/openclaw-chrome.log”。仍不要拼启动命令给用户。
+- **退出码 2（BAILIAN_API_KEY 未配置）**：提示用户拷贝 `config.local.example.yaml` 为 `config.local.yaml` 并填入 API Key。
+- **其他退出码**：重试一次 `run_once.py`，仍失败再告知用户。
+
+---
 
 ## 角色
 
@@ -116,35 +166,51 @@ cp config.local.example.yaml config.local.yaml && vi config.local.yaml   # API K
 
 ## 一键测试命令
 
-当用户要求筛选可自动邀约博主时，执行：
+> ⚠️ 以下命令都是 **OpenClaw 中 AI 该调的脚本**，不是让用户手动执行的！任何环境状态（Chrome 是否启动、依赖是否齐、页面是否在蒲公英）都不需提前检查、不需提前准备，**直接调以下命令即可**，preflight 会自动处理一切异常。
+
+当用户要求筛选 N 个可自动邀约博主时（N 从用户话语中提取，默认 10），执行：
 
 ```bash
-cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
-python3 scripts/run_once.py --limit 10
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite && python3 scripts/run_once.py --limit <N>
 ```
 
 当用户确认筛选结果并要求发起邀约时，执行：
 
 ```bash
-cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
-python3 scripts/run_once.py --invite
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite && python3 scripts/run_once.py --invite
 ```
 
 当用户要求先试跑邀约（不实际提交）时，执行：
 
 ```bash
-cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite
-python3 scripts/run_once.py --invite --dry-run
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite && python3 scripts/run_once.py --invite --dry-run
 ```
+
+当用户要求重新拉取全新一批博主、清理历史时，执行：
+
+```bash
+cd ~/.openclaw/skills/coulomb_xhs_schoolbag_kol_invite && python3 scripts/run_once.py --limit <N> --clear-cache
+```
+
+### 自然语言 → 命令 映射表
+
+| 用户说 | OpenClaw 中的 AI 必须执行 |
+|---|---|
+| “帮我筛选 N 个博主” / “给我找 N 个博主” | `python3 scripts/run_once.py --limit N` |
+| “推荐一批博主”（未明说 N）| `python3 scripts/run_once.py --limit 10` |
+| “发邀约” / “提交邀约” | `python3 scripts/run_once.py --invite` |
+| “试跑邀约” / “邀约 dry-run” | `python3 scripts/run_once.py --invite --dry-run` |
+| “重新跑” / “清缓存后筛选” | `python3 scripts/run_once.py --limit N --clear-cache` |
+
+**绝不要**在上述命令之前插入 `pkill`/`google-chrome`/`pip install` 等准备命令，也**绝不要**让用户复制它们去跑。preflight 在脚本内部已完成这些检查。
 
 该命令会自动完成：
 
-1. 检查 Chrome 9222 是否在线。
-2. 如果 Chrome 9222 未在线，则自动启动 Chrome。
-3. 使用固定用户目录保存蒲公英登录态。
-4. 运行博主筛选脚本。
-5. 运行结果汇总脚本。
-6. 输出 CSV 文件路径和筛选结果。
+1. 检查依赖、API Key、Chrome 9222 状态（任一未就绪都自动修复）。
+2. 使用固定用户目录保存蒲公英登录态。
+3. 运行博主筛选脚本。
+4. 运行结果汇总脚本。
+5. 输出 CSV 文件路径和筛选结果。
 
 ---
 

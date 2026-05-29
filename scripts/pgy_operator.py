@@ -62,9 +62,13 @@ def apply_filters(page, config):
     return False
 
 
-def collect_blogger_cards(page, limit: int):
+def collect_blogger_cards(page, limit: int, config: dict = None, exclude_names: set = None):
     """
     蒲公英真实博主强解析版。
+
+    参数（后两个均向后兼容，老调用位不传也能跑）：
+    - config: 全局配置，用于读取 filter.negative_name_keywords 等策略
+    - exclude_names: 外部传入的需跳过的博主名集合（一般从 candidates.csv 历史组装）
 
     当前蒲公英页面文本结构类似：
     昊宝2016.9.03
@@ -74,6 +78,18 @@ def collect_blogger_cards(page, limit: int):
     母婴
     期待与「服装配饰」行业合作
     """
+
+    # P1：从 config 读负向关键词
+    negative_keywords = list(
+        ((config or {}).get("filter", {}) or {}).get("negative_name_keywords", []) or []
+    )
+    exclude_names = set(exclude_names or set())
+
+    if negative_keywords:
+        print(f"启用负向名字黑名单：{negative_keywords}")
+    if exclude_names:
+        print(f"启用历史去重：跳过 {len(exclude_names)} 个已采集过的博主")
+
 
     page.bring_to_front()
     page.wait_for_timeout(5000)
@@ -148,6 +164,10 @@ def collect_blogger_cards(page, limit: int):
             return False
 
         if line in noise:
+            return False
+
+        # 分类标签不是博主名（如“母婴”“萌娃”“亲子”，避免 DOM 兑底解析时误入）
+        if line in category_tags:
             return False
 
         if len(line) < 2 or len(line) > 32:
@@ -255,90 +275,143 @@ def collect_blogger_cards(page, limit: int):
 
     cards = []
     seen = set()
+    skipped_negative = 0
+    skipped_history = 0
 
-    for i in range(len(lines) - 5):
-        if len(cards) >= limit:
-            break
+    def _pass_lines_to_cards(lines):
+        """对一组 lines 执行一遍候选解析，命中即追加到外层 cards/seen/skipped_*。
 
-        name = lines[i]
+        设计为可重入：滚动加载更多博主后再次调用即可，已 seen 的名字不会重复处理。
+        为避免多轮滚动重复计数，被负向/历史过滤的名字也会加入 seen。
+        """
+        nonlocal skipped_negative, skipped_history
+        for i in range(len(lines) - 5):
+            if len(cards) >= limit:
+                return
 
-        if not is_possible_name(name):
-            continue
+            name = lines[i]
 
-        window = lines[i:i + 40]
-        block = "\n".join(window)
+            if not is_possible_name(name):
+                continue
 
-        has_location = any(is_province_line(x) for x in lines[i + 1:i + 5])
-        has_age = any(is_age_line(x) for x in lines[i + 1:i + 8])
-        has_category = any(is_category_line(x) for x in lines[i + 1:i + 10])
-        has_coop = "合作" in block or "期待与" in block
+            # P1：负向名字黑名单（名字含“备孕”等 → 不可能是亲子博主）
+            if negative_keywords and any(kw in name for kw in negative_keywords):
+                if name not in seen:
+                    skipped_negative += 1
+                    seen.add(name)
+                continue
 
-        if not (has_location and has_age and has_category):
-            continue
+            # P1：历史去重（candidates.csv 中已采集过的名字不再进人）
+            if name in exclude_names:
+                if name not in seen:
+                    skipped_history += 1
+                    seen.add(name)
+                continue
 
-        if name in seen:
-            continue
+            window = lines[i:i + 40]
+            block = "\n".join(window)
 
-        # 从列表页窗口直接解析数据。
-        # 定位 anchor：「近期有...笔记」行 或 「母婴亲子...」行，之后依次出现 fans/read/interaction/price。
-        anchor_idx = None
-        for k, w_line in enumerate(window):
-            if "近期有" in w_line and "笔记" in w_line:
-                anchor_idx = k
-                break
-        if anchor_idx is None:
+            has_location = any(is_province_line(x) for x in lines[i + 1:i + 5])
+            has_age = any(is_age_line(x) for x in lines[i + 1:i + 8])
+            has_category = any(is_category_line(x) for x in lines[i + 1:i + 10])
+            has_coop = "合作" in block or "期待与" in block
+
+            if not (has_location and has_age and has_category):
+                continue
+
+            if name in seen:
+                continue
+
+            # 从列表页窗口直接解析数据。
+            # 定位 anchor：「近期有...笔记」行 或 「母婴亲子...」行，之后依次出现 fans/read/interaction/price。
+            anchor_idx = None
             for k, w_line in enumerate(window):
-                if w_line.startswith("母婴亲子") or w_line == "合作":
+                if "近期有" in w_line and "笔记" in w_line:
                     anchor_idx = k
-
-        fans_count = None
-        read_median = None
-        interaction_median = None
-        price = None
-
-        if anchor_idx is not None:
-            # anchor 之后收集数字序列
-            metric_lines = []
-            for w_line in window[anchor_idx + 1:anchor_idx + 20]:
-                # 遇到 ¥ 符号则停止收集数据指标，进入报价区
-                if w_line in ("¥", "￥"):
                     break
-                if w_line in ("--", "-"):
-                    metric_lines.append(None)
-                elif is_pure_number_line(w_line):
-                    metric_lines.append(parse_metric_number(w_line))
+            if anchor_idx is None:
+                for k, w_line in enumerate(window):
+                    if w_line.startswith("母婴亲子") or w_line == "合作":
+                        anchor_idx = k
 
-            # 前三个数字依次为 fans/read/interaction
-            if len(metric_lines) >= 1:
-                fans_count = metric_lines[0]
-            if len(metric_lines) >= 2:
-                read_median = metric_lines[1]
-            if len(metric_lines) >= 3:
-                interaction_median = metric_lines[2]
+            fans_count = None
+            read_median = None
+            interaction_median = None
+            price = None
 
-            # 报价：找 ¥ 后第一个数字行
-            for k in range(anchor_idx + 1, min(len(window), anchor_idx + 25)):
-                if window[k] in ("¥", "￥"):
-                    for kk in range(k + 1, min(len(window), k + 4)):
-                        if is_pure_number_line(window[kk]):
-                            price = parse_metric_number(window[kk])
-                            break
-                    break
+            if anchor_idx is not None:
+                # anchor 之后收集数字序列
+                metric_lines = []
+                for w_line in window[anchor_idx + 1:anchor_idx + 20]:
+                    # 遇到 ¥ 符号则停止收集数据指标，进入报价区
+                    if w_line in ("¥", "￥"):
+                        break
+                    if w_line in ("--", "-"):
+                        metric_lines.append(None)
+                    elif is_pure_number_line(w_line):
+                        metric_lines.append(parse_metric_number(w_line))
 
-        cards.append({
-            "blogger_name": name,
-            "raw_text": block,
-            "profile_url": page.url,
-            "graphic_price": price,
-            "video_price": price,
-            "fans_count": fans_count,
-            "read_median": read_median,
-            "interaction_median": interaction_median,
-            "data_score": 10,
-            "price_score": 10
-        })
+                # 前三个数字依次为 fans/read/interaction
+                if len(metric_lines) >= 1:
+                    fans_count = metric_lines[0]
+                if len(metric_lines) >= 2:
+                    read_median = metric_lines[1]
+                if len(metric_lines) >= 3:
+                    interaction_median = metric_lines[2]
 
-        seen.add(name)
+                # 报价：找 ¥ 后第一个数字行
+                for k in range(anchor_idx + 1, min(len(window), anchor_idx + 25)):
+                    if window[k] in ("¥", "￥"):
+                        for kk in range(k + 1, min(len(window), k + 4)):
+                            if is_pure_number_line(window[kk]):
+                                price = parse_metric_number(window[kk])
+                                break
+                        break
+
+            # 质量兑底：真实博主必须至少有 fans 或 price 之一。
+            # 防止 DOM 兑底解析时误取【“健康养生”/“亲子体验”等】分类标签/栏目名作为博主。
+            if fans_count is None and price is None:
+                continue
+
+            cards.append({
+                "blogger_name": name,
+                "raw_text": block,
+                "profile_url": page.url,
+                "graphic_price": price,
+                "video_price": price,
+                "fans_count": fans_count,
+                "read_median": read_median,
+                "interaction_median": interaction_median,
+                "data_score": 10,
+                "price_score": 10
+            })
+
+            seen.add(name)
+
+    # 第 1 遍：解析当前首屏 body_text
+    _pass_lines_to_cards(lines)
+
+    # P1+：候选不足 limit 时，从 DOM 中拿全部 .kol-info_detail 的 innerText 重新解析。
+    # 原因：蒲公英博主列表 DOM 里 40 个 row 都在了（非虚拟滚动），inner_text("body") 受布局限制只返回可见部分文本；
+    # 直接拿 .kol-info_detail 的 innerText 能拿到所有 row 的完整文本。
+    if len(cards) < limit:
+        try:
+            dom_card_texts = page.eval_on_selector_all(
+                ".kol-info_detail",
+                """els => els.map(el => (el.innerText || el.textContent || '').trim())"""
+            )
+            if dom_card_texts:
+                combined_text = "\n".join(dom_card_texts)
+                extra_lines = [x.strip() for x in combined_text.splitlines() if x.strip()]
+                print(f"采集不足 limit ({len(cards)}/{limit})，从 DOM 拿 {len(dom_card_texts)} 个 .kol-info_detail 兑底解析（共 {len(extra_lines)} 行文本）...")
+                prev_count = len(cards)
+                _pass_lines_to_cards(extra_lines)
+                if len(cards) > prev_count:
+                    print(f"DOM 兑底解析补全：{prev_count} → {len(cards)}")
+                else:
+                    print(f"DOM 兑底解析未采到新博主（可能本次搜索结果合格博主总数 = {len(cards)}）")
+        except Exception as e:
+            print(f"DOM 兑底解析失败（不影响已采集结果）：{e}")
 
     if not cards:
         print("未识别到真实博主，输出前180行页面文本供调试：")
@@ -369,6 +442,51 @@ def collect_blogger_cards(page, limit: int):
             f"互动:{c.get('interaction_median')} | "
             f"链接:{c.get('profile_url')}"
         )
+
+    # P1：输出过滤统计
+    if skipped_negative or skipped_history:
+        print(
+            f"采集阶段过滤统计：负向黑名单跳过 {skipped_negative} 个，"
+            f"历史去重跳过 {skipped_history} 个"
+        )
+
+    # ============================================================
+    # 增强：用 DOM 选择器取表格中每个博主行的索引和名字
+    # 这里不靠纯文本解析，而是拿蒲公英表格里 .kol-info_detail 的顺序，
+    # 后续 open_blogger_detail 会用这个索引精准点击该行的昵称，
+    # 避免 page.get_by_text(name) 被导航/提示包/同名元素误匹配。
+    # ============================================================
+    try:
+        dom_blogger_names = page.eval_on_selector_all(
+            ".kol-info_detail",
+            """els => els.map(el => {
+                const sp = el.querySelector('.d-text, span');
+                return sp ? (sp.innerText || sp.textContent || '').trim() : '';
+            })"""
+        )
+        print(f"DOM 中识别到 {len(dom_blogger_names)} 个博主行")
+
+        # 双向匹配：blogger_name vs DOM 名，允许子串包含（处理名字带括号后缀、空格不一致等场景）
+        used_indices = set()
+        for c in cards:
+            cn = (c.get("blogger_name") or "").strip()
+            if not cn:
+                continue
+            for i, dom_name in enumerate(dom_blogger_names):
+                if i in used_indices:
+                    continue
+                if not dom_name:
+                    continue
+                if dom_name == cn or cn in dom_name or dom_name in cn:
+                    c["card_index"] = i
+                    c["dom_blogger_name"] = dom_name  # 保留页面上看到的完整名字，点击时用
+                    used_indices.add(i)
+                    break
+
+        with_idx = sum(1 for c in cards[:limit] if "card_index" in c)
+        print(f"已关联 card_index：{with_idx}/{min(len(cards), limit)}")
+    except Exception as e:
+        print(f"DOM 取博主索引失败（不影响主流程，仅点击优先路径会退化）：{e}")
 
     return cards[:limit]
 
@@ -1291,6 +1409,10 @@ def open_blogger_detail(page, blogger: dict):
     1. 当前页跳转到详情页
     2. 新开 tab / popup
     3. 点击后 popup 未被 expect_popup 捕获，则扫描 context.pages 找到新 tab
+
+    优先路径：若 blogger 带 card_index，则在 .kol-info_detail 容器内精准点击该行，
+    避免 page.get_by_text(name) 被导航/提示包/同名元素误匹配。
+    点击成功后会回写真实详情页 URL 到 blogger['profile_url']。
     """
     name = blogger.get("blogger_name")
 
@@ -1305,6 +1427,35 @@ def open_blogger_detail(page, blogger: dict):
 
     print(f"准备进入博主详情页：{name}")
 
+    card_index = blogger.get("card_index")
+
+    # 路径 0（首选）：在 .kol-info_detail 容器内精准点击该博主行的昵称 span
+    if card_index is not None:
+        try:
+            target = (
+                page.locator(".kol-info_detail")
+                .nth(card_index)
+                .locator(".d-text, span")
+                .first
+            )
+            with page.expect_popup(timeout=8000) as popup_info:
+                target.click(timeout=5000)
+            detail_page = popup_info.value
+            detail_page.wait_for_load_state("domcontentloaded", timeout=20000)
+            detail_page.wait_for_timeout(5000)
+            if "blogger-detail" in detail_page.url:
+                blogger["profile_url"] = detail_page.url  # 回写真实详情页 URL
+                print(f"[card_index={card_index}] 已打开详情页：{detail_page.url}")
+                return detail_page
+            else:
+                print(f"[card_index={card_index}] popup URL 不含 blogger-detail：{detail_page.url}")
+                try:
+                    detail_page.close()
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"[card_index={card_index}] 精准点击失败，退化文本匹配路径：{type(e).__name__}: {e}")
+
     # 优先精确点击昵称文本
     try:
         with page.expect_popup(timeout=5000) as popup_info:
@@ -1312,6 +1463,8 @@ def open_blogger_detail(page, blogger: dict):
         detail_page = popup_info.value
         detail_page.wait_for_load_state("domcontentloaded", timeout=20000)
         detail_page.wait_for_timeout(5000)
+        if "blogger-detail" in detail_page.url:
+            blogger["profile_url"] = detail_page.url
         print(f"已打开新详情页：{detail_page.url}")
         return detail_page
     except Exception:
@@ -1324,6 +1477,8 @@ def open_blogger_detail(page, blogger: dict):
 
         if page.url != old_url:
             print(f"当前页已跳转详情页：{page.url}")
+            if "blogger-detail" in page.url:
+                blogger["profile_url"] = page.url
             return page
     except Exception:
         pass
@@ -1335,6 +1490,8 @@ def open_blogger_detail(page, blogger: dict):
 
         if page.url != old_url:
             print(f"当前页已跳转详情页：{page.url}")
+            if "blogger-detail" in page.url:
+                blogger["profile_url"] = page.url
             return page
     except Exception:
         pass
@@ -1349,6 +1506,7 @@ def open_blogger_detail(page, blogger: dict):
                 ctx_page.wait_for_load_state("domcontentloaded", timeout=10000)
                 ctx_page.wait_for_timeout(3000)
                 ctx_page.bring_to_front()
+                blogger["profile_url"] = ctx_page.url
                 print(f"已在新 tab 中检测到详情页：{ctx_page.url}")
                 return ctx_page
         except Exception:
@@ -1416,7 +1574,17 @@ def extract_detail_metrics(detail_text: str):
         if m:
             return int(float(m.group(1)) * 10000)
 
+        # 蒲公英详情页粉丝数使用英文单位，如 "1.9w" / "8.9W"
+        # 补上，避免被后面裸数字正则纯数字截断为 1 / 8（历史 fans_count Bug）
+        m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*[wW]", s)
+        if m:
+            return int(float(m.group(1)) * 10000)
+
         m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*千", s)
+        if m:
+            return int(float(m.group(1)) * 1000)
+
+        m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*[kK]", s)
         if m:
             return int(float(m.group(1)) * 1000)
 

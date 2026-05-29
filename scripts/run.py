@@ -109,7 +109,25 @@ def main():
 
         apply_filters(page, config)
 
-        bloggers = collect_blogger_cards(page, args.limit)
+        # P1：组装 exclude_names = invited 已邀约 + skipped 已跳过 + candidates 已采集（受 config 控制）
+        exclude_names = set(already_invited)
+        # 已跳过的也加上，避免反复跳同一批
+        try:
+            exclude_names.update(load_existing_names(skipped_csv))
+        except Exception:
+            pass
+        if (config.get("filter", {}) or {}).get("skip_seen_from_history", False):
+            try:
+                exclude_names.update(load_existing_names(candidates_csv))
+            except Exception as e:
+                print(f"读取 candidates.csv 历史失败（忽略）：{e}")
+
+        bloggers = collect_blogger_cards(
+            page,
+            args.limit,
+            config=config,
+            exclude_names=exclude_names,
+        )
         print(f"采集候选数量：{len(bloggers)}")
 
         invited_count = 0
